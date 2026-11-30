@@ -1,0 +1,37 @@
+logging {
+  level = "info"
+}
+
+local.file_match "host_logs" {
+  path_targets = [
+    {__path__ = "/var/log/**/*.log", server = sys.env("SERVER_LABEL"), job = "host-files"},
+    {__path__ = "/var/log/syslog", server = sys.env("SERVER_LABEL"), job = "host-files"},
+    {__path__ = "/var/log/messages", server = sys.env("SERVER_LABEL"), job = "host-files"},
+  ]
+}
+
+loki.source.file "host_logs" {
+  targets    = local.file_match.host_logs.targets
+  forward_to = [loki.write.central.receiver]
+}
+
+loki.relabel "journal" {
+  forward_to = []
+  rule {
+    source_labels = ["__journal__systemd_unit"]
+    target_label  = "unit"
+  }
+}
+
+loki.source.journal "host" {
+  max_age       = "1h"
+  labels        = {server = sys.env("SERVER_LABEL"), job = "host-journal"}
+  relabel_rules = loki.relabel.journal.rules
+  forward_to    = [loki.write.central.receiver]
+}
+
+loki.write "central" {
+  endpoint {
+    url = sys.env("LOKI_URL")
+  }
+}

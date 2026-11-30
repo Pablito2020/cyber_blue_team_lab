@@ -1,0 +1,120 @@
+name: observability-server-1
+
+services:
+  grafana:
+    image: grafana/grafana:13.2.4
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "${BIND_IP:-0.0.0.0}:3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+    networks: [monitoring]
+
+  prometheus:
+    image: prom/prometheus:v3.15.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yaml
+      - --storage.tsdb.path=/prometheus
+    ports:
+      - "${BIND_IP:-0.0.0.0}:9090:9090"
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    extra_hosts:
+      - host.docker.internal:host-gateway
+      - server-2:${SERVER_2_IP:?Set SERVER_2_IP in .env}
+    networks: [monitoring]
+
+  alertmanager:
+    image: prom/alertmanager:v0.34.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yaml
+      - --storage.path=/alertmanager
+      - --cluster.listen-address=
+    ports:
+      - "${BIND_IP:-0.0.0.0}:9093:9093"
+    volumes:
+      - ./alertmanager:/etc/alertmanager:ro
+      - alertmanager-data:/alertmanager
+    secrets:
+      - alert-webhook-url
+    networks: [monitoring]
+
+  loki:
+    image: grafana/loki:3.7.8
+    restart: unless-stopped
+    command: [-config.file=/etc/loki/loki.yaml]
+    ports:
+      - "${BIND_IP:-0.0.0.0}:3100:3100"
+    volumes:
+      - ./loki:/etc/loki:ro
+      - loki-data:/loki
+    networks: [monitoring]
+
+  node-exporter:
+    image: prom/node-exporter:v1.12.1
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.udev.data=/host/run/udev/data
+      - --web.listen-address=${NODE_BIND_IP:-0.0.0.0}:9100
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.meminfo
+      - --collector.filesystem
+      - --collector.diskstats
+      - --collector.netdev
+      - --collector.loadavg
+      - --collector.stat
+      - --collector.uname
+    volumes:
+      - /:/host:ro,rslave
+
+  alloy:
+    image: grafana/alloy:v1.21.0
+    restart: unless-stopped
+    user: "0:0" # Read host log files; the host log mount is read-only.
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    environment:
+      LOKI_URL: ${LOKI_URL:-http://loki:3100/loki/api/v1/push}
+      SERVER_LABEL: server_1
+    ports:
+      - "${BIND_IP:-0.0.0.0}:12345:12345"
+    volumes:
+      - ./alloy:/etc/alloy:ro
+      - /var/log:/var/log:ro
+      - /run/log/journal:/run/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      - alloy-data:/var/lib/alloy
+    networks: [monitoring]
+
+networks:
+  monitoring:
+    driver: bridge
+
+secrets:
+  alert-webhook-url:
+    environment: ALERT_WEBHOOK_URL
+
+volumes:
+  grafana-data:
+  prometheus-data:
+  alertmanager-data:
+  loki-data:
+  alloy-data:

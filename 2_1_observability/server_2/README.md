@@ -1,0 +1,3 @@
+# Server 2 deployment
+
+Just change the .env, and exec docker compose...
